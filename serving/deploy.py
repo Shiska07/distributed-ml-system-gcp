@@ -85,8 +85,22 @@ def register_in_vertex(version: str, artifact_uri: str, image: str,
 # --- Steps 4-5: endpoint -------------------------------------------------------------
 
 def get_or_create_endpoint() -> aiplatform.Endpoint:
+    """Find the endpoint, or create it with request-response logging for model monitoring.
+
+    Vertex writes every request and response to taxi_monitoring.request_response_logging
+    (table created on first use), which Model Monitoring reads as live data.
+    """
     found = aiplatform.Endpoint.list(filter=f'display_name="{ENDPOINT_NAME}"')
-    return found[0] if found else aiplatform.Endpoint.create(display_name=ENDPOINT_NAME)
+    if found:
+        return found[0]
+    endpoint = aiplatform.Endpoint.create(
+        display_name=ENDPOINT_NAME,
+        enable_request_response_logging=True,
+        request_response_logging_sampling_rate=1.0,
+        request_response_logging_bq_destination_table=f"bq://{os.environ['PROJECT_ID']}.taxi_monitoring",
+    )
+    print(f"Created endpoint {endpoint.resource_name}: set ENDPOINT_ID={endpoint.name} in config/dev.env")
+    return endpoint
 
 
 def undeploy_all(endpoint: aiplatform.Endpoint, keep_id: str | None = None):
