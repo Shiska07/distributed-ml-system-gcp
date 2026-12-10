@@ -9,22 +9,25 @@ The use case is predicting whether a Chicago taxi rider tips more than 20%. The 
 ## Tech Stack
 
 - **Data:** BigQuery · SQL · Apache Beam · Dataflow · Apache Spark · Dataproc Serverless · Parquet
-- **ML:** scikit-learn · XGBoost · MLflow · Vertex AI Training · Model Registry · Endpoints
+- **ML:** scikit-learn · XGBoost · MLflow · Vertex AI Training · Model Registry · Endpoints · Model Monitoring · FastAPI
 - **Infrastructure:** Cloud Storage · Cloud SQL · Cloud Run · Secret Manager · IAM · Docker · Cloud Build · Artifact Registry · gcloud CLI · Bash
-- **CI/CD:** Python · pytest · Git · GitHub Actions
+- **CI/CD:** Python · pytest · Git · Cloud Build triggers (GitHub)
 
 ## Status
 
 | Part | Status |
 |---|---|
-| GCP foundation (buckets, IAM, networking) 
-| Cleaning pipeline (Beam → silver), packaged as a Dataflow Flex Template 
-| Feature pipeline (Spark → gold/features) 
-| Training dataset builder (Spark → gold/labels) 
-| Training code (LR / RF / XGBoost, tuning, MLflow logging + registry), tests 
-| MLflow tracking server (Cloud Run + Cloud SQL + GCS) | In progress |
-| Training on Vertex AI, CI (GitHub Actions) | Planned |
-| Serving (endpoint + streaming inference), monitoring | Planned |
+| GCP foundation (buckets, IAM, networking) | Done |
+| Cleaning pipeline (Beam → silver), packaged as a Dataflow Flex Template | Done |
+| Feature pipeline (Spark → gold/features) | Done |
+| Training dataset builder (Spark → gold/labels) | Done |
+| Training code (LR / RF / XGBoost, tuning, MLflow logging + registry), tests | Done |
+| MLflow tracking server (Cloud Run + Cloud SQL + GCS) | Done |
+| CI: tested training and serving images built on push (Cloud Build → Artifact Registry) | Done |
+| Training on Vertex AI custom jobs | Done |
+| Serving: champion deployed to a Vertex AI endpoint (custom FastAPI container) | Done |
+| Monitoring: skew (vs BigQuery training baseline) and drift, Vertex AI Model Monitoring | In progress |
+| Streaming inference (Pub/Sub → Dataflow → endpoint), prediction log | Planned |
 | Pipeline automation (Workflows + Scheduler) | Planned |
 
 ## Architecture
@@ -48,8 +51,8 @@ MLflow (Cloud Run)  runs, metrics, lineage → Cloud SQL · model files → GCS
   └─ Model Registry: @champion / @challenger
                             │  champion deployed
                             ▼
-Vertex AI Endpoint (encoder + model in one pipeline)
-        ▲
+Vertex AI Endpoint (encoder + model in one pipeline)  ──► Model Monitoring: skew vs BigQuery
+        ▲                                                   training baseline, drift → alerts
         │  Dataflow streaming: same cleaning + feature code
 Pub/Sub ◄── held-out raw trips replayed as production requests
                             │
@@ -75,6 +78,8 @@ BigQuery prediction log + ground truth → live evaluation, drift monitoring, re
   threshold is chosen on validation and test is used only for reporting.
 - **Champion / challenger.** New models are registered as `@challenger` and replace
   `@champion` only through an explicit promotion rule.
+- **Tested, commit-tagged images.** Cloud Build runs the tests before building, and tags each
+  training and serving image with its git commit, so any model or deployment traces back to code.
 - **Beam for cleaning, Spark for dataset-wide work.** Beam handles record-level checks and runs
   in batch or streaming with the same code; Spark handles joins, splits and aggregations.
 - **Serverless where possible.** Dataflow, Dataproc Serverless, Cloud Run and Vertex AI: no
@@ -84,12 +89,14 @@ BigQuery prediction log + ground truth → live evaluation, drift monitoring, re
 
 ```
 .
-├── config/dev.env      # project, region, buckets, service accounts, MLflow settings
-├── infra/              # one-time setup: buckets, IAM, Artifact Registry, MLflow server
+├── config/dev.env      # project, region, buckets, service accounts, MLflow, endpoint settings
+├── dev_session.sh      # per-terminal setup: gcloud login, credentials, venv, MLflow token
+├── infra/              # one-time setup: buckets, IAM, Artifact Registry, MLflow server, CI triggers
 │   └── mlflow/         # MLflow server image (Cloud Run)
 ├── common/             # shared features, labels and encoding (training, serving, monitoring)
 ├── etl/                # data pipelines: Beam (silver), Spark (features, training datasets)
-├── training/           # data loading, models, tuning grids, train.py (MLflow logging + registry)
+├── training/           # train.py (MLflow logging + registry), promote.py, Vertex job submission
+├── serving/            # prediction server, deploy to endpoint, monitoring baseline + setup
 └── simulation/         # writes held-out data into the landing zone as production batches
 ```
 
@@ -100,16 +107,17 @@ BigQuery prediction log + ground truth → live evaluation, drift monitoring, re
 ## Quick Start
 
 ```bash
-git clone https://github.com/Shiska07/gcp-mlops-tabular.git
-cd gcp-mlops-tabular
+git clone https://github.com/Shiska07/distributed-ml-system-gcp.git
+cd distributed-ml-system-gcp
 source config/dev.env
 
 # One-time infrastructure setup
 bash infra/00_create_buckets.sh
-bash infra/01_service_account.sh
+bash infra/01_etl_service_account.sh
 bash infra/02_artifact_registry.sh
-bash infra/04_ml_service_account.sh
-bash infra/05_mlflow_server.sh          # MLflow on Cloud Run + Cloud SQL + GCS
+bash infra/03_ml_service_account.sh
+bash infra/04_mlflow_server.sh          # MLflow on Cloud Run + Cloud SQL + GCS
+bash infra/05_cloudbuild_trigger.sh     # build training/serving images on push to master
 
 # Python environments: one per component (different dependencies)
 uv venv .venv --python 3.12
@@ -124,4 +132,12 @@ training/.venv/bin/python -m pytest common -q
 training/.venv/bin/python -m pytest training -q
 ```
 
-See [etl/README.md](etl/README.md) to run the pipelines.
+See [etl/README.md](etl/README.md) to run the pipelines. Then train, promote and deploy:
+
+```bash
+source dev_session.sh                                   # each new terminal
+bash training/scripts/00_submit_training.sh XGB v1 taxi-tips n1-highmem-16   # LR | RF | XGB
+python training/promote.py --dry-run                    # challenger vs champion
+python serving/deploy.py                                # @champion → Vertex AI endpoint
+python serving/test_endpoint.py                         # smoke test
+```
