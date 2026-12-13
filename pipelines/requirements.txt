@@ -1,0 +1,3 @@
+# Local tools to write and compile the Vertex AI pipelines (not installed in any image)
+kfp==2.18.3                              # Kubeflow Pipelines SDK: components, pipeline, compiler
+google-cloud-pipeline-components==2.23.1 # pre-built components: Dataflow, Dataproc, Batch Prediction
