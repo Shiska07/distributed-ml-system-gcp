@@ -68,6 +68,12 @@ def to_features(batches: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
         yield build_features(pdf, keep=ID_COLUMNS)
 
 
+def exists(spark: SparkSession, path: str) -> bool:
+    """True if the file exists (GCS or local disk, like write_text)."""
+    jvm_path = spark._jvm.org.apache.hadoop.fs.Path(path)
+    return jvm_path.getFileSystem(spark._jsc.hadoopConfiguration()).exists(jvm_path)
+
+
 def write_text(spark: SparkSession, path: str, text: str) -> None:
     """Write one small text file (e.g. _manifest.json) to GCS or local disk.
     Uses Spark's Hadoop file system, so 'gs://…' and local paths both work.
@@ -107,6 +113,11 @@ def main() -> None:
     spark = SparkSession.builder.appName(f"create-features-{source}-{run_id}").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
 
+    # A run with a manifest is complete and never overwritten. A folder without one is
+    # left over from a failed attempt (e.g. a pipeline retry), so this attempt replaces it.
+    if exists(spark, f"{out_path}/_manifest.json"):
+        raise FileExistsError(f"Feature run already complete: {out_path}")
+
     trips: DataFrame = spark.read.parquet(args.trips_path)
 
     # Beam wrote timestamps without a time zone (TIMESTAMP_NTZ). Convert to a regular
@@ -119,7 +130,7 @@ def main() -> None:
 
     # ------------------------- WRITE -----------------------------------
     (features.write
-        .mode("errorifexists")        # one feature run per silver run; never overwritten
+        .mode("overwrite")            # only an incomplete folder (checked above)
         .parquet(out_path))
 
     # ------------------------- SUMMARY + MANIFEST ----------------------
