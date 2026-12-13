@@ -1,20 +1,55 @@
-# Builds the Flex Template launcher image. Run from the repo root:
-#   gcloud builds submit etl --config etl/ingestion/cloudbuild.yaml --substitutions _IMAGE=<image>
+# Test, build and release the Beam cleaning pipeline as a Dataflow Flex Template.
+# Triggered from GitHub on push (SHORT_SHA = commit), or run by etl/scripts/01_build_beam_template.sh.
+#   image:  <region>-docker.pkg.dev/<project>/taxi-etl/clean-trips:<commit>
+#   spec:   gs://<project>-code/templates/clean-trips/<commit>.json
+#   latest: gs://<project>-code/templates/clean-trips/latest.json   (copy of the spec, written last)
+
 steps:
-  - name: gcr.io/cloud-builders/docker
+  # 1. Tests for the cleaning code (readers, validation rules); a failure stops the release
+  - id: test
+    name: python:3.12-slim
+    dir: etl
+    entrypoint: bash
     args:
-      - build
-      - -f
-      - ingestion/Dockerfile
-      - --build-arg
-      - PY_VERSION=${_PY_VERSION}
-      - --build-arg
-      - BEAM_VERSION=${_BEAM_VERSION}
-      - -t
-      - ${_IMAGE}
-      - .
-images: ["${_IMAGE}"]
+      - -c
+      - |
+        pip install --quiet "apache-beam[gcp]==${_BEAM_VERSION}" pytest
+        python -m pytest tests/test_raw_sources.py tests/test_transforms.py -q
+
+  # 2. Build the launcher image (build context = etl/, as the Dockerfile expects)
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    dir: etl
+    args: [build, -f, ingestion/Dockerfile,
+           --build-arg, "PY_VERSION=${_PY_VERSION}", --build-arg, "BEAM_VERSION=${_BEAM_VERSION}",
+           -t, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/clean-trips:${SHORT_SHA}", .]
+
+  # 3. Push now (not at the end of the build): the spec below must point at a pushed image
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/clean-trips:${SHORT_SHA}"]
+
+  # 4. Template spec: points at the image and declares the parameters (metadata.json)
+  - id: spec
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [dataflow, flex-template, build,
+           "gs://${PROJECT_ID}-code/templates/clean-trips/${SHORT_SHA}.json",
+           --image, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/clean-trips:${SHORT_SHA}",
+           --sdk-language, PYTHON, --metadata-file, etl/ingestion/metadata.json]
+
+  # 5. Point "current" at this release, last
+  - id: point-latest
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [storage, cp, "gs://${PROJECT_ID}-code/templates/clean-trips/${SHORT_SHA}.json",
+           "gs://${PROJECT_ID}-code/templates/clean-trips/latest.json"]
+
 substitutions:
+  _REGION: us-central1
+  _REPO: taxi-etl
   _PY_VERSION: "312"
-  _BEAM_VERSION: "2.76.0"
-  
+  _BEAM_VERSION: "2.76.0"         # must match etl/requirements.txt
+
+options:
+  logging: CLOUD_LOGGING_ONLY

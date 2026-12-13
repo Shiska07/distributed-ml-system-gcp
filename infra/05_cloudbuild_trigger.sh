@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# One-time setup: GitHub → Cloud Build trigger that tests, builds and pushes the
-# training image on every push to main that changes training/ or common/.
+# One-time setup: GitHub → Cloud Build triggers. On every push to master, each trigger
+# tests and releases one part of the system if its files changed, in data-flow order:
+#   clean-template   Beam cleaning Flex Template   (etl/ingestion, sql_queries)
+#   features-release Spark features job + common/  (etl/features, common)
+#   train-image      training image                (training, common)
+#   serve-image      serving image                 (serving, common)
 # Run twice the first time: the first run creates the GitHub connection and prints a
 # link to authorize it in the browser; the second run finishes the setup.
 set -euo pipefail
@@ -54,41 +58,28 @@ done
 gcloud storage buckets add-iam-policy-binding "$CODE" \
   --member="serviceAccount:$BUILD_SA" --role="roles/storage.objectUser" >/dev/null
 
-# --- Trigger: Training --------------------------------------------------------------------
-if ! gcloud builds triggers describe train-image --region="$REGION" >/dev/null 2>&1; then
-  gcloud builds triggers create github \
-    --name=train-image \
-    --region="$REGION" \
-    --repository="projects/${PROJECT_ID}/locations/${REGION}/connections/${GITHUB_CONNECTION}/repositories/${GITHUB_REPO}" \
-    --branch-pattern='^master$' \
-    --build-config=training/cloudbuild.yaml \
-    --included-files='training/**,common/**' \
-    --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}"
-fi
+# --- Triggers -------------------------------------------------------------------------------
+# create_trigger NAME BUILD_CONFIG INCLUDED_FILES: skipped if NAME already exists
+create_trigger() {
+  if ! gcloud builds triggers describe "$1" --region="$REGION" >/dev/null 2>&1; then
+    gcloud builds triggers create github \
+      --name="$1" \
+      --region="$REGION" \
+      --repository="projects/${PROJECT_ID}/locations/${REGION}/connections/${GITHUB_CONNECTION}/repositories/${GITHUB_REPO}" \
+      --branch-pattern='^master$' \
+      --build-config="$2" \
+      --included-files="$3" \
+      --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}"
+  fi
+}
 
-# --- Trigger: Serving --------------------------------------------------------------------
-if ! gcloud builds triggers describe serve-image --region="$REGION" >/dev/null 2>&1; then
-  gcloud builds triggers create github \
-    --name=serve-image \
-    --region="$REGION" \
-    --repository="projects/${PROJECT_ID}/locations/${REGION}/connections/${GITHUB_CONNECTION}/repositories/${GITHUB_REPO}" \
-    --branch-pattern='^master$' \
-    --build-config=serving/cloudbuild.yaml \
-    --included-files='serving/**,common/**' \
-    --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}"
-fi
+# Data: cleaning (Beam) → features (Spark); the batch pipeline uses both through "latest" pointers
+create_trigger clean-template   etl/ingestion/cloudbuild.yaml 'etl/ingestion/**,etl/sql_queries/**,etl/setup.py'
+create_trigger features-release etl/features/cloudbuild.yaml  'etl/features/**,common/**'
 
-# --- Trigger: Spark features release ------------------------------------------------------
-if ! gcloud builds triggers describe features-release --region="$REGION" >/dev/null 2>&1; then
-  gcloud builds triggers create github \
-    --name=features-release \
-    --region="$REGION" \
-    --repository="projects/${PROJECT_ID}/locations/${REGION}/connections/${GITHUB_CONNECTION}/repositories/${GITHUB_REPO}" \
-    --branch-pattern='^master$' \
-    --build-config=etl/features/cloudbuild.yaml \
-    --included-files='etl/features/**,common/**' \
-    --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}"
-fi
+# Models: training → serving
+create_trigger train-image      training/cloudbuild.yaml      'training/**,common/**'
+create_trigger serve-image      serving/cloudbuild.yaml       'serving/**,common/**'
 
-echo "Trigger ready:"
-gcloud builds triggers describe train-image --region="$REGION" --format='value(name,github.push.branch)'
+echo "Triggers:"
+gcloud builds triggers list --region="$REGION" --format='table(name,filename,github.push.branch)'

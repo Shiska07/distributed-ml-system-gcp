@@ -152,7 +152,7 @@ From the repo root, after `source config/dev.env`:
 | Script | What it does |
 |---|---|
 | `simulation/00_seed_landing.sh [START END]` | Seeds the landing zone with held-out data |
-| `etl/scripts/01_build_beam_template.sh` | Builds the Flex Template (image + spec) |
+| `etl/scripts/01_build_beam_template.sh` | Releases the Flex Template (image + spec) through CI, from `master` |
 | `etl/scripts/02_run_spark_features.sh historical\|live\|<run path>` | Builds features for a silver run |
 | `etl/scripts/03_run_spark_training_dataset.sh SOURCE START END VERSION` | Builds a training dataset |
 
