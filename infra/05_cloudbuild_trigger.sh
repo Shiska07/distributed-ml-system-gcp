@@ -49,9 +49,12 @@ for ROLE in roles/artifactregistry.writer roles/logging.logWriter; do
     --member="serviceAccount:$BUILD_SA" --role="$ROLE" --condition=None >/dev/null
 done
 
-# Write new release objects in the code bucket (create only, no overwrite or delete)
-gcloud storage buckets add-iam-policy-binding "$CODE" \
-  --member="serviceAccount:$BUILD_SA" --role="roles/storage.objectCreator" >/dev/null
+# Code bucket: read (gcloud checks the destination first) and create new release objects;
+# neither role can overwrite or delete, so a published release never changes
+for ROLE in roles/storage.objectViewer roles/storage.objectCreator; do
+  gcloud storage buckets add-iam-policy-binding "$CODE" \
+    --member="serviceAccount:$BUILD_SA" --role="$ROLE" >/dev/null
+done
 
 # --- Trigger: Training --------------------------------------------------------------------
 if ! gcloud builds triggers describe train-image --region="$REGION" >/dev/null 2>&1; then
