@@ -5,6 +5,7 @@ day D that is predicted (inference_runs) and has ground truth, but no daily_perf
     plan_eval → clean outcomes (Dataflow) → evaluate (metrics → daily_performance;
                                                        PERFORMANCE_ALERT log line if too low)
 """
+import argparse
 import os
 from pathlib import Path
 from typing import NamedTuple
@@ -188,9 +189,16 @@ def batch_evaluation(project: str = PROJECT_ID, lake: str = LAKE, dataset: str =
 
 
 # --- Run ---------------------------------------------------------------------------------
-# python pipelines/batch_evaluation.py  → compile to batch_evaluation.yaml and start one run
+# python pipelines/batch_evaluation.py             → compile and start one run now
+# python pipelines/batch_evaluation.py --schedule  → compile and create (or replace) the hourly schedule;
+#                                                after that Vertex starts a run every hour by itself
 
 if __name__ == "__main__":
+    p = argparse.ArgumentParser(description="Run the batch-evaluation pipeline once, or schedule it hourly.")
+    p.add_argument("--schedule", action="store_true",
+                   help="create (or replace) the hourly schedule instead of starting one run")
+    args = p.parse_args()
+
     template = str(Path(__file__).with_suffix(".yaml"))
     compiler.Compiler().compile(batch_evaluation, template)
 
@@ -200,4 +208,19 @@ if __name__ == "__main__":
         template_path=template,
         pipeline_root=f"{TEMP}/pipeline_root",       # where Vertex keeps each step's outputs
     )
-    job.submit(service_account=ML_SA)                 # returns at once; prints the console link
+
+    if args.schedule:
+        # A schedule keeps the pipeline as compiled now, so replace it after code changes
+        schedule_name = "taxi-batch-evaluation-hourly"
+        for old in aiplatform.PipelineJobSchedule.list(filter=f'display_name="{schedule_name}"'):
+            old.delete()
+            print(f"Deleted the old schedule {old.resource_name}")
+        schedule = job.create_schedule(
+            display_name=schedule_name,
+            cron="30 * * * *",                       # every hour at :30 (UTC)
+            max_concurrent_run_count=1,             # never two runs at once: they could pick the same day
+            service_account=ML_SA,
+        )
+        print(f"Created {schedule_name}: {schedule.resource_name}")
+    else:
+        job.submit(service_account=ML_SA)         # returns at once; prints the console link

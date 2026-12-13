@@ -9,8 +9,9 @@ The use case is predicting whether a Chicago taxi rider tips more than 20%. The 
 ## Tech Stack
 
 - **Data:** BigQuery · SQL · Apache Beam · Dataflow · Apache Spark · Dataproc Serverless · Parquet
-- **ML:** scikit-learn · XGBoost · MLflow · Vertex AI Training · Model Registry · Endpoints · Model Monitoring · FastAPI
-- **Infrastructure:** Cloud Storage · Cloud SQL · Cloud Run · Secret Manager · IAM · Docker · Cloud Build · Artifact Registry · gcloud CLI · Bash
+- **ML:** scikit-learn · XGBoost · MLflow · Vertex AI Training · Model Registry · Endpoints · Batch Prediction · Model Monitoring · FastAPI
+- **Orchestration:** Vertex AI Pipelines (Kubeflow Pipelines) · Google Cloud Pipeline Components · pipeline schedules
+- **Infrastructure:** Cloud Storage · Cloud SQL · Cloud Run · Secret Manager · IAM · Docker · Cloud Build · Artifact Registry · Cloud Monitoring (log-based alerts) · gcloud CLI · Bash
 - **CI/CD:** Python · pytest · Git · Cloud Build triggers (GitHub)
 
 ## Status
@@ -23,12 +24,12 @@ The use case is predicting whether a Chicago taxi rider tips more than 20%. The 
 | Training dataset builder (Spark → gold/labels) | Done |
 | Training code (LR / RF / XGBoost, tuning, MLflow logging + registry), tests | Done |
 | MLflow tracking server (Cloud Run + Cloud SQL + GCS) | Done |
-| CI: tested training and serving images built on push (Cloud Build → Artifact Registry) | Done |
+| CI: tested releases on push: cleaning Flex Template, features job, training and serving images | Done |
 | Training on Vertex AI custom jobs | Done |
 | Serving: champion deployed to a Vertex AI endpoint (custom FastAPI container) | Done |
-| Monitoring: skew (vs BigQuery training baseline) and drift, Vertex AI Model Monitoring | In progress |
+| Monitoring: skew (vs BigQuery training baseline) and drift, Vertex AI Model Monitoring | Done |
+| Batch inference + evaluation: hourly Vertex AI Pipelines, daily metrics, email alerts | Done |
 | Streaming inference (Pub/Sub → Dataflow → endpoint), prediction log | Planned |
-| Pipeline automation (Workflows + Scheduler) | Planned |
 
 ## Architecture
 
@@ -55,9 +56,12 @@ Vertex AI Endpoint (encoder + model in one pipeline)  ──► Model Monitoring
         ▲                                                   training baseline, drift → alerts
         │  Dataflow streaming: same cleaning + feature code
 Pub/Sub ◄── held-out raw trips replayed as production requests
-                            │
-                            ▼
-BigQuery prediction log + ground truth → live evaluation, drift monitoring, retraining
+
+Batch (hourly Vertex AI Pipelines, one landing day per run):
+  inference:   landing trips → Beam clean → Spark features → Batch Prediction (@champion)
+               → BigQuery predictions + inference_runs (versions used)
+  evaluation:  landing ground truth → Beam clean → join with predictions → daily_performance
+               → email alert when metrics drop
 ```
 
 ## Key Design Choices
@@ -78,8 +82,12 @@ BigQuery prediction log + ground truth → live evaluation, drift monitoring, re
   threshold is chosen on validation and test is used only for reporting.
 - **Champion / challenger.** New models are registered as `@challenger` and replace
   `@champion` only through an explicit promotion rule.
-- **Tested, commit-tagged images.** Cloud Build runs the tests before building, and tags each
-  training and serving image with its git commit, so any model or deployment traces back to code.
+- **Tested, commit-tagged releases.** Cloud Build runs the tests before releasing, and tags each
+  image, template and job release with its git commit, so any model or deployment traces back to code.
+- **Versions resolved per run.** CI moves "latest" pointers; each batch pipeline run resolves
+  them (and the `@champion` model) once at the start and records the exact versions it used.
+- **Prediction now, evaluation later.** Batch inference does not wait for labels; a separate
+  evaluation pipeline scores each day once its ground truth arrives.
 - **Beam for cleaning, Spark for dataset-wide work.** Beam handles record-level checks and runs
   in batch or streaming with the same code; Spark handles joins, splits and aggregations.
 - **Serverless where possible.** Dataflow, Dataproc Serverless, Cloud Run and Vertex AI: no
@@ -91,18 +99,21 @@ BigQuery prediction log + ground truth → live evaluation, drift monitoring, re
 .
 ├── config/dev.env      # project, region, buckets, service accounts, MLflow, endpoint settings
 ├── dev_session.sh      # per-terminal setup: gcloud login, credentials, venv, MLflow token
-├── infra/              # one-time setup: buckets, IAM, Artifact Registry, MLflow server, CI triggers
+├── infra/              # one-time setup: buckets, IAM, Artifact Registry, MLflow server, CI triggers,
+│   │                   #   batch tables, IAM and alerts
 │   └── mlflow/         # MLflow server image (Cloud Run)
 ├── common/             # shared features, labels and encoding (training, serving, monitoring)
 ├── etl/                # data pipelines: Beam (silver), Spark (features, training datasets)
 ├── training/           # train.py (MLflow logging + registry), promote.py, Vertex job submission
 ├── serving/            # prediction server, deploy to endpoint, monitoring baseline + setup
+├── pipelines/          # hourly batch inference and evaluation (Vertex AI Pipelines)
 └── simulation/         # writes held-out data into the landing zone as production batches
 ```
 
 ## Documentation
 
 - [ETL pipelines](etl/README.md): cleaning, features, training datasets, how to run
+- [Batch pipelines](pipelines/README.md): hourly inference and evaluation, tables, versions, setup
 
 ## Quick Start
 
@@ -117,7 +128,7 @@ bash infra/01_etl_service_account.sh
 bash infra/02_artifact_registry.sh
 bash infra/03_ml_service_account.sh
 bash infra/04_mlflow_server.sh          # MLflow on Cloud Run + Cloud SQL + GCS
-bash infra/05_cloudbuild_trigger.sh     # build training/serving images on push to master
+bash infra/05_cloudbuild_trigger.sh     # CI releases on push to master (template, features, images)
 
 # Python environments: one per component (different dependencies)
 uv venv .venv --python 3.12
@@ -141,3 +152,5 @@ python training/promote.py --dry-run                    # challenger vs champion
 python serving/deploy.py                                # @champion → Vertex AI endpoint
 python serving/test_endpoint.py                         # smoke test
 ```
+
+Batch scoring and evaluation of production data: see [pipelines/README.md](pipelines/README.md).

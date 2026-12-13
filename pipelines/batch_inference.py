@@ -9,6 +9,7 @@ Our components are plain Python functions: KFP copies each function's source int
 compiled YAML, and Vertex runs it on the taxi-train image (which has common/ and the
 Google Cloud libraries). Imports therefore go inside each function.
 """
+import argparse
 import os
 from pathlib import Path
 from typing import NamedTuple
@@ -243,9 +244,16 @@ def batch_inference(project: str = PROJECT_ID, lake: str = LAKE, dataset: str = 
 
 
 # --- Run ---------------------------------------------------------------------------------
-# python pipelines/batch_inference.py  → compile to batch_inference.yaml and start one run
+# python pipelines/batch_inference.py             → compile and start one run now
+# python pipelines/batch_inference.py --schedule  → compile and create (or replace) the hourly schedule;
+#                                                after that Vertex starts a run every hour by itself
 
 if __name__ == "__main__":
+    p = argparse.ArgumentParser(description="Run the batch-inference pipeline once, or schedule it hourly.")
+    p.add_argument("--schedule", action="store_true",
+                   help="create (or replace) the hourly schedule instead of starting one run")
+    args = p.parse_args()
+
     template = str(Path(__file__).with_suffix(".yaml"))
     compiler.Compiler().compile(batch_inference, template)
 
@@ -255,4 +263,19 @@ if __name__ == "__main__":
         template_path=template,
         pipeline_root=f"{TEMP}/pipeline_root",       # where Vertex keeps each step's outputs
     )
-    job.submit(service_account=ML_SA)                 # returns at once; prints the console link
+
+    if args.schedule:
+        # A schedule keeps the pipeline as compiled now, so replace it after code changes
+        schedule_name = "taxi-batch-inference-hourly"
+        for old in aiplatform.PipelineJobSchedule.list(filter=f'display_name="{schedule_name}"'):
+            old.delete()
+            print(f"Deleted the old schedule {old.resource_name}")
+        schedule = job.create_schedule(
+            display_name=schedule_name,
+            cron="0 * * * *",                       # every hour at :00 (UTC)
+            max_concurrent_run_count=1,             # never two runs at once: they could pick the same day
+            service_account=ML_SA,
+        )
+        print(f"Created {schedule_name}: {schedule.resource_name}")
+    else:
+        job.submit(service_account=ML_SA)         # returns at once; prints the console link
