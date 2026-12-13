@@ -1,0 +1,32 @@
+# Test and release the Spark features job for the batch pipeline.
+# Triggered from GitHub on push (SHORT_SHA = commit). Output, never overwritten:
+#   gs://<project>-code/releases/<commit>/get_features.py
+#   gs://<project>-code/releases/<commit>/taxi_features.zip   (common/, shipped with each Spark batch)
+
+steps:
+  # 1. Tests: a failure stops the build, so broken code is never released
+  - id: test
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        pip install --quiet ./common pytest
+        python -m pytest common -q
+
+  # 2. Zip the shared package (Python's zipfile: the slim image has no zip tool)
+  - id: zip
+    name: python:3.12-slim
+    dir: common
+    args: [python, -m, zipfile, -c, /workspace/taxi_features.zip, taxi_features]
+
+  # 3. Upload to a folder named after the commit; --no-clobber never overwrites a release
+  - id: upload
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [storage, cp, --no-clobber,
+           etl/features/get_features.py, /workspace/taxi_features.zip,
+           "gs://${PROJECT_ID}-code/releases/${SHORT_SHA}/"]
+
+options:
+  logging: CLOUD_LOGGING_ONLY

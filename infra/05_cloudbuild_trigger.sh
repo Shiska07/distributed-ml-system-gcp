@@ -49,6 +49,10 @@ for ROLE in roles/artifactregistry.writer roles/logging.logWriter; do
     --member="serviceAccount:$BUILD_SA" --role="$ROLE" --condition=None >/dev/null
 done
 
+# Write new release objects in the code bucket (create only, no overwrite or delete)
+gcloud storage buckets add-iam-policy-binding "$CODE" \
+  --member="serviceAccount:$BUILD_SA" --role="roles/storage.objectCreator" >/dev/null
+
 # --- Trigger: Training --------------------------------------------------------------------
 if ! gcloud builds triggers describe train-image --region="$REGION" >/dev/null 2>&1; then
   gcloud builds triggers create github \
@@ -70,6 +74,18 @@ if ! gcloud builds triggers describe serve-image --region="$REGION" >/dev/null 2
     --branch-pattern='^master$' \
     --build-config=serving/cloudbuild.yaml \
     --included-files='serving/**,common/**' \
+    --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}"
+fi
+
+# --- Trigger: Spark features release ------------------------------------------------------
+if ! gcloud builds triggers describe features-release --region="$REGION" >/dev/null 2>&1; then
+  gcloud builds triggers create github \
+    --name=features-release \
+    --region="$REGION" \
+    --repository="projects/${PROJECT_ID}/locations/${REGION}/connections/${GITHUB_CONNECTION}/repositories/${GITHUB_REPO}" \
+    --branch-pattern='^master$' \
+    --build-config=etl/features/cloudbuild.yaml \
+    --included-files='etl/features/**,common/**' \
     --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}"
 fi
 
