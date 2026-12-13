@@ -11,7 +11,7 @@ steps:
     args:
       - -c
       - |
-        pip install --quiet ./common pytest
+        pip install --quiet ./common pytest scikit-learn==1.7.2
         python -m pytest common -q
 
   # 2. Zip the shared package (Python's zipfile: the slim image has no zip tool)
