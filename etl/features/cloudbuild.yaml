@@ -2,6 +2,7 @@
 # Triggered from GitHub on push (SHORT_SHA = commit). Output, never overwritten:
 #   gs://<project>-code/releases/<commit>/get_features.py
 #   gs://<project>-code/releases/<commit>/taxi_features.zip   (common/, shipped with each Spark batch)
+# Then points releases/latest.txt at <commit>; the batch pipeline reads it at the start of each run.
 
 steps:
   # 1. Tests: a failure stops the build, so broken code is never released
@@ -27,6 +28,12 @@ steps:
     args: [storage, cp, --no-clobber,
            etl/features/get_features.py, /workspace/taxi_features.zip,
            "gs://${PROJECT_ID}-code/releases/${SHORT_SHA}/"]
+
+  # 4. Point "current" at this release, last, so it never points at a half-uploaded one
+  - id: point-latest
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args: [-c, 'echo -n "${SHORT_SHA}" | gcloud storage cp - "gs://${PROJECT_ID}-code/releases/latest.txt"']
 
 options:
   logging: CLOUD_LOGGING_ONLY
