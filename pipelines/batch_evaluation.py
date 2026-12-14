@@ -89,6 +89,7 @@ def evaluate(project: str, dataset: str, day: str, run_id: str, outcomes_run_id:
     daily_performance row and logs PERFORMANCE_ALERT when a metric is below its minimum."""
     from collections import namedtuple
     import json
+    import pandas as pd
     from google.cloud import bigquery
     from sklearn.metrics import (accuracy_score, average_precision_score, f1_score,
                                  precision_score, recall_score)
@@ -98,14 +99,16 @@ def evaluate(project: str, dataset: str, day: str, run_id: str, outcomes_run_id:
     ds = f"{project}.{dataset}"
 
     # Predictions + tips (outcomes) + fare (the features of the same inference run)
-    df = bq.query(f"""
+    rows = bq.query(f"""
         SELECT p.unique_key, p.probability, p.tip_over_20, o.tips, f.fare
         FROM `{ds}.predictions` p
         JOIN `{ds}.ext_outcomes` o
           ON o.unique_key = p.unique_key AND o.source = 'live' AND o.run_id = '{outcomes_run_id}'
         JOIN `{ds}.ext_features` f
           ON f.unique_key = p.unique_key AND f.source = 'live' AND f.run_id = '{run_id}'
-        WHERE p.event_date = DATE '{day}'""").to_dataframe()
+        WHERE p.event_date = DATE '{day}'""").result()
+    # Built by hand: to_dataframe() needs the db-dtypes package, which the image lacks
+    df = pd.DataFrame([dict(r) for r in rows], columns=[f.name for f in rows.schema])
 
     # Same rows and label as training: drop implausible tips, then the shared label rule
     df = df[(df["fare"] > 0) & (df["tips"] <= df["fare"] * max_tip_ratio)]

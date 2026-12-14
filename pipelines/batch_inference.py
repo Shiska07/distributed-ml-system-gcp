@@ -116,7 +116,9 @@ def predict(project: str, region: str, dataset: str, service_account: str,
             clean_template: str, features_release: str) -> int:
     """Scores one feature run with Vertex Batch Prediction, MERGEs the results into
     predictions and records the run in inference_runs. Returns the number of rows scored."""
-    from google.cloud import aiplatform, bigquery
+    import time
+    from google.cloud import bigquery
+    from google.cloud.aiplatform_v1 import JobServiceClient, types
     from taxi_features.features import FEATURE_COLUMNS
 
     bq = bigquery.Client(project=project, location=region)
@@ -137,22 +139,35 @@ def predict(project: str, region: str, dataset: str, service_account: str,
         raise ValueError(f"No features for run_id={run_id}")
 
     # 2. Batch Prediction: Vertex starts machines with the serving image, sends the rows
-    #    as {"instances": [...]} (the server ignores unique_key) and writes a new
-    #    predictions_<time> table with the input columns + a `prediction` column.
-    aiplatform.init(project=project, location=region)
-    job = aiplatform.Model(model).batch_predict(
-        job_display_name=f"taxi-batch-{run_id}",
-        bigquery_source=f"bq://{input_table}",
-        bigquery_destination_prefix=f"bq://{ds}",
-        instances_format="bigquery", predictions_format="bigquery",
-        machine_type="n1-standard-2", starting_replica_count=1, max_replica_count=2,
-        service_account=service_account,
-        labels={"event_date": day},
-        sync=True,                                    # wait; raises if the job fails
-    )
-    output_table = job.output_info.bigquery_output_table          # e.g. predictions_2026_12_13T...
+    #    as {"instances": [{"hour": 10, ...}, ...]} (the server ignores unique_key) and writes
+    #    a new predictions_<time> table with the input columns + a `prediction` column.
+    #    Created with the low-level client: the SDK's batch_predict() cannot set instance_type,
+    #    and for BigQuery input Vertex would otherwise send each row as a list of values.
+    client = JobServiceClient(client_options={"api_endpoint": f"{region}-aiplatform.googleapis.com"})
+    job = client.create_batch_prediction_job(
+        parent=f"projects/{project}/locations/{region}",
+        batch_prediction_job=types.BatchPredictionJob(
+            display_name=f"taxi-batch-{run_id}",
+            model=model,
+            input_config={"instances_format": "bigquery",
+                          "bigquery_source": {"input_uri": f"bq://{input_table}"}},
+            instance_config={"instance_type": "object"},        # rows as {"column": value}
+            output_config={"predictions_format": "bigquery",
+                           "bigquery_destination": {"output_uri": f"bq://{ds}"}},
+            dedicated_resources={"machine_spec": {"machine_type": "n1-standard-2"},
+                                 "starting_replica_count": 1, "max_replica_count": 2},
+            service_account=service_account,
+            labels={"event_date": day},
+        ))
+    print(f"Batch Prediction job: {job.name}")
+    final = {"JOB_STATE_SUCCEEDED", "JOB_STATE_FAILED", "JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
+    while (job := client.get_batch_prediction_job(name=job.name)).state.name not in final:
+        time.sleep(60)                                # check once a minute
+    if job.state.name != "JOB_STATE_SUCCEEDED":
+        raise RuntimeError(f"Batch Prediction {job.state.name}: {job.error.message}")
+
     output_ds = job.output_info.bigquery_output_dataset.removeprefix("bq://")
-    output = f"{output_ds}.{output_table}"
+    output = f"{output_ds}.{job.output_info.bigquery_output_table}"   # e.g. predictions_2026_12_13T...
     n_output = bq.get_table(output).num_rows
     if n_output != n_input:                           # failed rows go to an errors_ table
         raise ValueError(f"Scored {n_output} of {n_input} rows; see {output_ds}.errors_*")
