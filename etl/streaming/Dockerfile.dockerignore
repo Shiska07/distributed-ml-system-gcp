@@ -1,0 +1,6 @@
+# Build context for etl/streaming/Dockerfile (repo root). Replaces the root .dockerignore,
+# which leaves out etl/ for the training image; this image needs etl/ and common/.
+.git
+**/.venv
+**/__pycache__
+**/.pytest_cache
