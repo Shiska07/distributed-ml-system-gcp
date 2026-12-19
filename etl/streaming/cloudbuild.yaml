@@ -5,14 +5,16 @@
 #   latest: gs://<project>-code/templates/stream-predict/latest.json   (copy of the spec, written last)
 
 steps:
-  # 1. All ETL tests, including batch/streaming parity (needs Java for local Spark); a failure stops the release
+  # 1. All ETL tests, including batch/streaming parity (needs Java for local Spark); a failure stops the release.
+  #    Java 17 (as in etl/requirements.txt): Spark 3.5's Arrow fails on newer Java, so the Debian 12
+  #    (bookworm) image, which still has Java 17
   - id: test
-    name: python:3.12-slim
+    name: python:3.12-slim-bookworm
     entrypoint: bash
     args:
       - -c
       - |
-        apt-get update -qq && apt-get install -y -qq --no-install-recommends default-jre-headless >/dev/null
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends openjdk-17-jre-headless >/dev/null
         pip install --quiet -r etl/requirements.txt ./common
         cd etl && python -m pytest -q
 
