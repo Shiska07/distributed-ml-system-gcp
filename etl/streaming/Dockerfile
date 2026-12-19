@@ -21,4 +21,7 @@ RUN pip install --no-cache-dir /opt/common /template
 
 # What the launcher runs; workers need no setup file (everything is installed above)
 ENV FLEX_TEMPLATE_PYTHON_PY_FILE=/template/streaming/pipeline.py
-ENTRYPOINT ["/opt/google/dataflow/python_template_launcher"]
+
+# Entrypoint = the Beam worker program, for the workers. The Flex Template service starts the
+# launcher by its path above, so one image serves both
+ENTRYPOINT ["/opt/apache/beam/boot"]
