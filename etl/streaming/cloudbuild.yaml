@@ -18,18 +18,20 @@ steps:
         pip install --quiet -r etl/requirements.txt ./common
         cd etl && python -m pytest -q
 
-  # 2. Build the image (build context = repo root: needs etl/ and common/)
+  # 2. Build and push the image (build context = repo root: needs etl/ and common/).
+  #    buildx in its own BuildKit container: the Beam base image has zstd layers, which Cloud
+  #    Build's Docker daemon (20.10) cannot unpack. Pushed now: the spec below must point at it
   - id: build
     name: gcr.io/cloud-builders/docker
-    args: [build, -f, etl/streaming/Dockerfile, --build-arg, "BEAM_VERSION=${_BEAM_VERSION}",
-           -t, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA}", .]
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        docker buildx create --driver docker-container --use >/dev/null
+        docker buildx build -f etl/streaming/Dockerfile --build-arg BEAM_VERSION=${_BEAM_VERSION} \
+          -t ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA} --push .
 
-  # 3. Push now (not at the end of the build): the spec below must point at a pushed image
-  - id: push
-    name: gcr.io/cloud-builders/docker
-    args: [push, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA}"]
-
-  # 4. Template spec: points at the image and declares the parameters (metadata.json)
+  # 3. Template spec: points at the image and declares the parameters (metadata.json)
   - id: spec
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: gcloud
@@ -38,7 +40,7 @@ steps:
            --image, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA}",
            --sdk-language, PYTHON, --metadata-file, etl/streaming/metadata.json]
 
-  # 5. Point "current" at this release, last
+  # 4. Point "current" at this release, last
   - id: point-latest
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: gcloud
