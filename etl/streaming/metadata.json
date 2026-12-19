@@ -1,0 +1,29 @@
+{
+  "name": "stream-predict",
+  "description": "Streaming prediction: live trips from Pub/Sub → batch cleaning and feature code → Vertex AI endpoint → BigQuery.",
+  "parameters": [
+    {
+      "name": "subscription",
+      "label": "Pub/Sub subscription",
+      "helpText": "projects/<project>/subscriptions/trips-live-dataflow",
+      "regexes": ["^projects/[^/]+/subscriptions/[^/]+$"]
+    },
+    {
+      "name": "dataset",
+      "label": "BigQuery dataset",
+      "helpText": "Dataset with stream_predictions and stream_rejects, e.g. taxi_ml_stream",
+      "regexes": ["^[A-Za-z0-9_]+$"]
+    },
+    {
+      "name": "endpoint_name",
+      "label": "Vertex AI endpoint",
+      "helpText": "Display name of the endpoint serving the champion, e.g. taxi-tips-endpoint"
+    },
+    {
+      "name": "code_commit",
+      "label": "Code commit",
+      "helpText": "Commit of this template, recorded with each prediction. Default: local.",
+      "isOptional": true
+    }
+  ]
+}

@@ -76,6 +76,7 @@ create_trigger() {
 # Data: cleaning (Beam) → features (Spark); the batch pipeline uses both through "latest" pointers
 create_trigger clean-template   etl/ingestion/cloudbuild.yaml 'etl/ingestion/**,etl/sql_queries/**,etl/setup.py'
 create_trigger features-release etl/features/cloudbuild.yaml  'etl/features/**,common/**'
+create_trigger stream-predict   etl/streaming/cloudbuild.yaml 'etl/streaming/**,etl/ingestion/**,etl/features/**,etl/setup.py,etl/requirements.txt,common/**'
 
 # Models: training → serving
 create_trigger train-image      training/cloudbuild.yaml      'training/**,common/**'
