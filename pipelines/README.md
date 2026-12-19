@@ -128,10 +128,9 @@ bq query --use_legacy_sql=false --location=us-central1 \
 
 ## Status
 
-- Both pipelines compile.
-- The first end-to-end inference run is pending, after a fix to the template's `run_ts` parameter.
-- Still to verify on that run:
-  - how Batch Prediction writes the `prediction` column (the MERGE reads it as JSON)
-  - the name of its failed-rows table
-  - the log fields the failure alert filters on
+- Both pipelines run on their hourly schedules: all 30 days of the April holdout are predicted
+  (`inference_runs`) and evaluated (`daily_performance`). The schedules are paused between sessions.
+- Batch Prediction needs `instance_type: object` (only the low-level `JobServiceClient` sets it):
+  by default BigQuery rows reach the model as lists, not `{"column": value}`.
+- Not yet set up: the email alerts (`infra/08_batch_alerts.sh` has not been run).
 - Planned: a Cloud Build trigger on `pipelines/**` that redeploys both schedules on push.

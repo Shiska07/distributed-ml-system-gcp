@@ -8,10 +8,10 @@ The use case is predicting whether a Chicago taxi rider tips more than 20%. The 
 
 ## Tech Stack
 
-- **Data:** BigQuery · SQL · Apache Beam · Dataflow · Apache Spark · Dataproc Serverless · Parquet
+- **Data:** BigQuery · SQL · Apache Beam · Dataflow (batch + streaming) · Pub/Sub · Apache Spark · Dataproc Serverless · Parquet
 - **ML:** scikit-learn · XGBoost · MLflow · Vertex AI Training · Model Registry · Endpoints · Batch Prediction · Model Monitoring · FastAPI
 - **Orchestration:** Vertex AI Pipelines (Kubeflow Pipelines) · Google Cloud Pipeline Components · pipeline schedules
-- **Infrastructure:** Cloud Storage · Cloud SQL · Cloud Run · Secret Manager · IAM · Docker · Cloud Build · Artifact Registry · Cloud Monitoring (log-based alerts) · gcloud CLI · Bash
+- **Infrastructure:** Cloud Storage · Cloud SQL · Cloud Run (services + jobs) · Secret Manager · IAM · Docker · Cloud Build · Artifact Registry · Cloud Monitoring (log-based alerts) · gcloud CLI · Bash
 - **CI/CD:** Python · pytest · Git · Cloud Build triggers (GitHub)
 
 ## Status
@@ -28,8 +28,11 @@ The use case is predicting whether a Chicago taxi rider tips more than 20%. The 
 | Training on Vertex AI custom jobs | Done |
 | Serving: champion deployed to a Vertex AI endpoint (custom FastAPI container) | Done |
 | Monitoring: skew (vs BigQuery training baseline) and drift, Vertex AI Model Monitoring | Done |
-| Batch inference + evaluation: hourly Vertex AI Pipelines, daily metrics, email alerts | Done |
-| Streaming inference (Pub/Sub → Dataflow → endpoint), prediction log | Planned |
+| Batch inference + evaluation: hourly Vertex AI Pipelines, daily metrics (April holdout: 30/30 days) | Done |
+| Batch email alerts (run failed, performance dropped) | Built, not yet enabled |
+| Simulation: held-out trips as landing files (batch) and a Pub/Sub publisher on Cloud Run (streaming) | Done |
+| Streaming inference (Pub/Sub → Dataflow → endpoint → BigQuery), batch/streaming parity test, CI release | Done |
+| Streaming operations: simulator schedule, backlog/freshness alerts, evaluation | Planned |
 
 ## Architecture
 
@@ -54,8 +57,10 @@ MLflow (Cloud Run)  runs, metrics, lineage → Cloud SQL · model files → GCS
                             ▼
 Vertex AI Endpoint (encoder + model in one pipeline)  ──► Model Monitoring: skew vs BigQuery
         ▲                                                   training baseline, drift → alerts
-        │  Dataflow streaming: same cleaning + feature code
-Pub/Sub ◄── held-out raw trips replayed as production requests
+        │  Dataflow streaming: same cleaning + feature code (imported, parity-tested)
+        │  → BigQuery stream_predictions (+ rejects), ~4 s after publish
+Pub/Sub ◄── simulator (Cloud Run job): held-out May trips, one every 2 s
+   └──► BigQuery raw_trips (archive of every message)
 
 Batch (hourly Vertex AI Pipelines, one landing day per run):
   inference:   landing trips → Beam clean → Spark features → Batch Prediction (@champion)
@@ -71,7 +76,8 @@ Batch (hourly Vertex AI Pipelines, one landing day per run):
   features, and the label rule can change without reprocessing.
 - **One code path for training and serving.** The same cleaning (Beam) and feature code
   (`common/`) runs in batch for training and in streaming for live requests, avoiding
-  training/serving skew.
+  training/serving skew. The streaming job imports it rather than copying it, and a parity test
+  (run on every release) checks both paths give the model identical input.
 - **Encoding saved with the model.** Each model is an sklearn Pipeline (encoder + estimator).
   Category vocabularies and scaling are fitted on the train split only and travel with the model.
 - **Features stored once.** Training datasets hold only labels and the split, and point to the
@@ -100,20 +106,35 @@ Batch (hourly Vertex AI Pipelines, one landing day per run):
 ├── config/dev.env      # project, region, buckets, service accounts, MLflow, endpoint settings
 ├── dev_session.sh      # per-terminal setup: gcloud login, credentials, venv, MLflow token
 ├── infra/              # one-time setup: buckets, IAM, Artifact Registry, MLflow server, CI triggers,
-│   │                   #   batch tables, IAM and alerts
+│   │                   #   batch and streaming tables, IAM and alerts
 │   └── mlflow/         # MLflow server image (Cloud Run)
 ├── common/             # shared features, labels and encoding (training, serving, monitoring)
-├── etl/                # data pipelines: Beam (silver), Spark (features, training datasets)
+├── etl/                # data pipelines: Beam (silver), Spark (features, training datasets),
+│                       #   streaming prediction (Beam on Dataflow)
 ├── training/           # train.py (MLflow logging + registry), promote.py, Vertex job submission
 ├── serving/            # prediction server, deploy to endpoint, monitoring baseline + setup
 ├── pipelines/          # hourly batch inference and evaluation (Vertex AI Pipelines)
-└── simulation/         # writes held-out data into the landing zone as production batches
+└── simulation/         # held-out data as production: landing files (batch), Pub/Sub publisher
+                        #   (streaming); its own setup in simulation/infra/
 ```
 
 ## Documentation
 
 - [ETL pipelines](etl/README.md): cleaning, features, training datasets, how to run
 - [Batch pipelines](pipelines/README.md): hourly inference and evaluation, tables, versions, setup
+- [Streaming prediction](etl/streaming/README.md): steps, parity with batch, release, run and stop
+- [Simulation](simulation/README.md): how held-out data reaches the batch and streaming systems
+
+## Scripts
+
+Every script does one of four things:
+
+| Kind | When | Scripts |
+|---|---|---|
+| **Setup:** creates GCP resources | once (safe to rerun) | `infra/00`–`10` (buckets, accounts, MLflow, CI triggers, batch and streaming tables, IAM, alerts); `simulation/infra/00`–`01` |
+| **Release:** turns code into a versioned build | on push (CI), or by hand | recipes: `*/cloudbuild.yaml` (triggers in `infra/05`); by hand: `etl/scripts/01`, `04` (rerun a trigger), `simulation/02_deploy_simulator.sh` (outside CI) |
+| **Run:** does work now | as needed | `etl/scripts/00` (clean, local code), `02` (features), `03` (training dataset), `05` (streaming job start/drain); `training/scripts/00`; `simulation/stage/00`–`01`; Python: `training/promote.py`, `serving/deploy.py`, `pipelines/batch_*.py` |
+| **Session** | each new terminal | `source dev_session.sh` |
 
 ## Quick Start
 

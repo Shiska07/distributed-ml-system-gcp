@@ -3,6 +3,8 @@
 # tests and releases one part of the system if its files changed, in data-flow order:
 #   clean-template   Beam cleaning Flex Template   (etl/ingestion, sql_queries)
 #   features-release Spark features job + common/  (etl/features, common)
+#   stream-predict   streaming Flex Template       (etl/streaming, and everything its parity
+#                                                   test covers: ingestion, features, common)
 #   train-image      training image                (training, common)
 #   serve-image      serving image                 (serving, common)
 # Run twice the first time: the first run creates the GitHub connection and prints a

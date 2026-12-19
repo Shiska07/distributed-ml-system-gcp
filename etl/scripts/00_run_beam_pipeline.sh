@@ -66,6 +66,6 @@ python -m ingestion.pipeline \
 # Training data (after checking a small run with sql_queries/03_validate_silver.sql):
 #   MAX_WORKERS=4 bash etl/scripts/00_run_beam_pipeline.sh $TRAIN_START $TRAIN_END
 #
-# Production batches (held-out window seeded by simulation/00_seed_landing.sh):
+# Production batches (held-out window seeded by simulation/stage/00_seed_landing_batched.sh):
 #   bash etl/scripts/00_run_beam_pipeline.sh $HOLDOUT_START $HOLDOUT_END live
 #   bash etl/scripts/00_run_beam_pipeline.sh $HOLDOUT_START $HOLDOUT_END ground_truth

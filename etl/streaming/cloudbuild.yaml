@@ -42,7 +42,7 @@ steps:
       - -c
       - |
         EP=$(docker buildx imagetools inspect ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA} \
-               --format '{{json .Image.Config.Entrypoint}}')
+               --format '{{json .Image.Config.Entrypoint}}' | tr -d ' \n')       # printed over several lines
         echo "entrypoint: $$EP"
         [ "$$EP" = '["/opt/apache/beam/boot"]' ] || { echo "workers need /opt/apache/beam/boot"; exit 1; }
 

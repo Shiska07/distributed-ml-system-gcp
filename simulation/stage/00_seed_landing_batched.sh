@@ -2,11 +2,11 @@
 # 00_seed_landing_batched.sh
 # Seeds bronze landing data for the holdout window, split into what production
 # would receive: trip requests (no tip) and ground truth (tip arrives later).
-# Usage: bash simulation/00_seed_landing.sh
+# Usage: bash simulation/stage/00_seed_landing_batched.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_DIR="$(dirname "$SCRIPT_DIR")"
+REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"      # simulation/stage/ → repo root
 source "$REPO_DIR/config/dev.env"
 
 : "${PROJECT_ID:?}" "${LAKE:?}" "${HOLDOUT_START:?}" "${HOLDOUT_END:?}"

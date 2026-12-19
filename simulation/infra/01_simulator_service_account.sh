@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup: the account the simulator (Cloud Run job) runs as, with only what it needs:
 # publish to the trips topic, read the replay table and the raw archive, run queries.
-# Run after simulation/infra/00_stream_pubsub.sh and simulation/01_stage_stream_replay.sh.
+# Run after simulation/infra/00_stream_pubsub.sh and simulation/stage/01_stage_stream_replay.sh.
 set -euo pipefail
 source "$(dirname "$0")/../../config/dev.env"
 : "${PROJECT_ID:?}" "${REGION:?}" "${SIM_SA:?}" "${TRIPS_TOPIC:?}" "${STREAM_DATASET:?}"

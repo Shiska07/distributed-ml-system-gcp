@@ -1,7 +1,7 @@
 """
 publish_trips.py
 Streaming simulator: replays staged trips (taxi_lake.stream_replay, see
-01_stage_stream_replay.sh) into the Pub/Sub topic as live production events, one every
+stage/01_stage_stream_replay.sh) into the Pub/Sub topic as live production events, one every
 INTERVAL_SECONDS, in trip-end order (a trip becomes an event at payment).
 
 Each run continues after the last trip the simulator published (found in the raw archive,

@@ -8,6 +8,9 @@ Three steps turn raw taxi data into training and inference data:
 | Features | Apache Spark on Dataproc Serverless | One silver trips run | `gold/features` |
 | Training dataset | Apache Spark on Dataproc Serverless | Features + outcomes | `gold/labels/<version>` |
 
+The same cleaning and feature code also runs **live**, in a streaming Dataflow job that scores
+each trip seconds after it arrives (section 6; details in [streaming/README.md](streaming/README.md)).
+
 ```
 landing/   raw production batches (JSON)
 silver/    cleaned trips and outcomes, one folder per run
@@ -138,6 +141,11 @@ dates, and row count and label rate per split. Training joins features and label
   `sql_queries/03_validate_silver.sql`.
 - **Unit tests** for validation rules, readers, features, the Spark schema and the training
   helpers. They run without GCP.
+- **Batch/streaming parity test** (`tests/test_stream_parity.py`): the same raw trips go through
+  the batch path (Beam → Parquet → Spark) and the streaming path, and must give the model the
+  same input (compared as the JSON the endpoint receives). It runs on every streaming release.
+
+The Spark tests need **Java 17** (Spark 3.5 fails on newer Java).
 
 ```bash
 pytest common etl -q
@@ -145,16 +153,32 @@ pytest common etl -q
 
 ---
 
-## 6. How to Run
+## 6. Streaming Prediction (Beam on Dataflow, always on)
+
+```
+Pub/Sub → parse → CleanTrip → dedupe (10 min) → batch (≤50 or 5 s) → build_features → endpoint → BigQuery
+```
+
+Parsing, cleaning and features are **imported** from `ingestion/` and `common/`, not copied;
+`streaming/pipeline.py` holds only the plumbing. Results go to `taxi_ml_stream.stream_predictions`
+(with model version, code commit and latency) and failures to `stream_rejects`.
+See [streaming/README.md](streaming/README.md) for the design, release and how to run it.
+
+---
+
+## 7. How to Run
 
 From the repo root, after `source config/dev.env`:
 
 | Script | What it does |
 |---|---|
-| `simulation/00_seed_landing.sh [START END]` | Seeds the landing zone with held-out data |
-| `etl/scripts/01_build_beam_template.sh` | Releases the Flex Template (image + spec) through CI, from `master` |
-| `etl/scripts/02_run_spark_features.sh historical\|live\|<run path>` | Builds features for a silver run |
+| `simulation/stage/00_seed_landing_batched.sh` | Seeds the landing zone with held-out data (batch) |
+| `etl/scripts/00_run_beam_pipeline.sh START END [SOURCE] [DATASET]` | Runs the cleaning pipeline from local code (no template) |
+| `etl/scripts/01_build_beam_template.sh` | Releases the cleaning Flex Template through CI, from `master` |
+| `etl/scripts/02_run_spark_feature_jobs.sh historical\|live\|<run path>` | Builds features for a silver run |
 | `etl/scripts/03_run_spark_training_dataset.sh SOURCE START END VERSION` | Builds a training dataset |
+| `etl/scripts/04_build_stream_template.sh` | Releases the streaming Flex Template through CI, from `master` |
+| `etl/scripts/05_run_stream_job.sh start\|drain` | Starts (or updates) / stops the streaming job |
 
 **Clean data with the template:**
 
@@ -171,6 +195,6 @@ gcloud dataflow flex-template run "clean-historical-$RUN_TS" \
 **Then features and a training dataset:**
 
 ```bash
-bash etl/scripts/02_run_spark_features.sh historical
+bash etl/scripts/02_run_spark_feature_jobs.sh historical
 bash etl/scripts/03_run_spark_training_dataset.sh historical "$TRAIN_START" "$TRAIN_END" v1
 ```

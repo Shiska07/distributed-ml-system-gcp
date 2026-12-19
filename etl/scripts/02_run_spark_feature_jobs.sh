@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# 02_run_spark_features.sh
+# 02_run_spark_feature_jobs.sh
 # Builds features for ONE silver trips run on Dataproc Serverless (historical or live).
 #   silver/trips/source=<S>/run_id=<R>/  →  gold/features/source=<S>/run_id=<R>/
 #
-# Usage:   bash etl/scripts/02_run_spark_features.sh SOURCE_OR_PATH
+# Usage:   bash etl/scripts/02_run_spark_feature_jobs.sh SOURCE_OR_PATH
 #   SOURCE_OR_PATH:
 #     historical | live          → uses the NEWEST silver trips run of that source
 #     gs://…/source=…/run_id=…   → uses exactly that run
 #
 # Examples:
-#   bash etl/scripts/02_run_spark_features.sh historical
-#   bash etl/scripts/02_run_spark_features.sh "$LAKE/silver/trips/source=live/run_id=2022-04-01_2022-05-01_20261011-120000"
+#   bash etl/scripts/02_run_spark_feature_jobs.sh historical
+#   bash etl/scripts/02_run_spark_feature_jobs.sh "$LAKE/silver/trips/source=live/run_id=2022-04-01_2022-05-01_20261011-120000"
 
 set -euo pipefail
 
 JOB_FILE="get_features.py"
 
-USAGE="Usage: 02_run_spark_features.sh historical|live|<silver trips run path>"
+USAGE="Usage: 02_run_spark_feature_jobs.sh historical|live|<silver trips run path>"
 INPUT=${1:?$USAGE}
 
 JOB_FILE="get_features.py"
