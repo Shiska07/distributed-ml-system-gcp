@@ -29,9 +29,24 @@ steps:
       - |
         docker buildx create --driver docker-container --use >/dev/null
         docker buildx build -f etl/streaming/Dockerfile --build-arg BEAM_VERSION=${_BEAM_VERSION} \
+          --provenance=false \
           -t ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA} --push .
 
-  # 3. Template spec: points at the image and declares the parameters (metadata.json)
+  # 3. Smoke test, before anything points at the image (imports are checked inside the
+  #    Dockerfile): workers start the image's entrypoint, which must be the Beam worker program.
+  #    Read from the registry: Cloud Build's Docker cannot run an image with zstd layers
+  - id: smoke-test
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        EP=$(docker buildx imagetools inspect ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA} \
+               --format '{{json .Image.Config.Entrypoint}}')
+        echo "entrypoint: $$EP"
+        [ "$$EP" = '["/opt/apache/beam/boot"]' ] || { echo "workers need /opt/apache/beam/boot"; exit 1; }
+
+  # 4. Template spec: points at the image and declares the parameters (metadata.json)
   - id: spec
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: gcloud
@@ -40,7 +55,7 @@ steps:
            --image, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/stream-predict:${SHORT_SHA}",
            --sdk-language, PYTHON, --metadata-file, etl/streaming/metadata.json]
 
-  # 4. Point "current" at this release, last
+  # 5. Point "current" at this release, last
   - id: point-latest
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: gcloud
